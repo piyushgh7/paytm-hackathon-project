@@ -13,8 +13,8 @@ export const metadata: Metadata = {
   description:
     'Voice-first Indic AI underwriting and working-capital copilot powered by 90-day Paytm Soundbox cash-flow telemetry.',
   icons: {
-    icon: '/favicon.png',
-    apple: '/favicon.png',
+    icon: '/favicon.jpg',
+    apple: '/favicon.jpg',
   },
 };
 
