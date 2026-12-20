@@ -36,30 +36,32 @@ export function HeaderBar({
         <div className="flex items-center gap-3">
           <Link
             href="/"
-            className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-white/95 p-1 ring-1 ring-[#00BAF2]/50 transition hover:scale-105 hover:ring-[#00BAF2]"
+            className="flex items-center gap-3 group"
             title="Go to Home"
           >
-            <img
-              src="/logo.png"
-              alt="Paytm for Business Logo"
-              className="h-full w-full object-contain"
-            />
+            <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-white/95 p-1 ring-1 ring-[#00BAF2]/50 transition group-hover:scale-105 group-hover:ring-[#00BAF2]">
+              <img
+                src="/logo.png"
+                alt="Paytm for Business Logo"
+                className="h-full w-full object-contain"
+              />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-base font-extrabold tracking-tight text-white transition group-hover:text-[#7CE3FF] sm:text-lg">
+                  Paytm <span className="text-[#00BAF2]">for Business</span>
+                </span>
+                <span className="hidden rounded-full bg-[#00BAF2]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#7CE3FF] ring-1 ring-[#00BAF2]/40 sm:inline-block">
+                  Soundbox-to-Credit
+                </span>
+              </div>
+              <div className="flex items-center gap-2 text-[11px] text-blue-200">
+                <span>AI: {providerLabel}</span>
+                <span className="text-blue-400">•</span>
+                <span>STT: {whisperAvailable ? 'Groq Whisper + WebSpeech' : 'WebSpeech Indic'}</span>
+              </div>
+            </div>
           </Link>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-base font-extrabold tracking-tight text-white sm:text-lg">
-                Paytm <span className="text-[#00BAF2]">for Business</span>
-              </span>
-              <span className="hidden rounded-full bg-[#00BAF2]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#7CE3FF] ring-1 ring-[#00BAF2]/40 sm:inline-block">
-                Soundbox-to-Credit
-              </span>
-            </div>
-            <div className="flex items-center gap-2 text-[11px] text-blue-200">
-              <span>AI: {providerLabel}</span>
-              <span className="text-blue-400">•</span>
-              <span>STT: {whisperAvailable ? 'Groq Whisper + WebSpeech' : 'WebSpeech Indic'}</span>
-            </div>
-          </div>
         </div>
 
         {/* Controls: Persona Switcher + Language + Judge X-Ray */}
