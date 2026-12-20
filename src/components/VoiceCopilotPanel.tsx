@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { formatINR } from '@/lib/format';
 import { getLanguageConfig } from '@/lib/languages';
+import { computeSpeechBandEnergy, NoiseAdaptiveVad } from '@/lib/vad';
 import { ChatTurn, LanguageCode, MerchantPersona } from '@/types/credit';
 
 interface VoiceCopilotPanelProps {
@@ -55,6 +56,8 @@ interface SpeechRecognitionLike {
   stop: () => void;
 }
 
+type VadUiState = 'idle' | 'listening' | 'speaking' | 'countdown';
+
 export function VoiceCopilotPanel({
   merchant,
   language,
@@ -71,21 +74,68 @@ export function VoiceCopilotPanel({
   const [micError, setMicError] = useState<string | null>(null);
   const [ttsEnabled, setTtsEnabled] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [autoSendEnabled, setAutoSendEnabled] = useState(true);
+  const [vadState, setVadState] = useState<VadUiState>('idle');
+  const [autoSendCountdownSec, setAutoSendCountdownSec] = useState<number>(3.0);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const webSpeechTextRef = useRef<string>('');
-  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const lastSeenTranscriptRef = useRef<string>('');
+  const stopInitiatedRef = useRef<boolean>(false);
+
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const vadIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const vadRef = useRef<NoiseAdaptiveVad>(new NoiseAdaptiveVad({ silenceTimeoutMs: 3000 }));
+  const autoSendEnabledRef = useRef<boolean>(autoSendEnabled);
+
+  const feedContainerRef = useRef<HTMLDivElement | null>(null);
+  const turnElementRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const lastSpokenIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    autoSendEnabledRef.current = autoSendEnabled;
+  }, [autoSendEnabled]);
 
   const langCfg = getLanguageConfig(language);
   const chips = merchant.voiceChips[language] || merchant.voiceChips.hinglish;
 
+  // Scroll ONLY the internal chat feed container — never the outer webpage viewport.
+  // When an assistant reply arrives, align the top of the assistant bubble so it's immediately readable.
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const container = feedContainerRef.current;
+    if (!container) return;
+    if (turns.length === 0 && !isThinking) return;
+
+    const latest = turns[turns.length - 1];
+    if (!isThinking && latest?.role === 'assistant') {
+      const bubbleEl = turnElementRefs.current[latest.id];
+      if (bubbleEl) {
+        const targetTop = Math.max(0, bubbleEl.offsetTop - container.offsetTop - 8);
+        container.scrollTo({ top: targetTop, behavior: 'smooth' });
+        return;
+      }
+    }
+
+    container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
   }, [turns, isThinking]);
+
+  const cleanupVadAndAudio = useCallback(() => {
+    if (vadIntervalRef.current) {
+      clearInterval(vadIntervalRef.current);
+      vadIntervalRef.current = null;
+    }
+    analyserRef.current = null;
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    setVadState('idle');
+    setAutoSendCountdownSec(3.0);
+  }, []);
 
   const speakText = useCallback(
     (text: string) => {
@@ -133,14 +183,19 @@ export function VoiceCopilotPanel({
 
   useEffect(() => {
     return () => {
+      cleanupVadAndAudio();
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
-  }, []);
+  }, [cleanupVadAndAudio]);
 
   const stopRecordingAndTranscribe = useCallback(async () => {
+    if (stopInitiatedRef.current) return;
+    stopInitiatedRef.current = true;
+
+    cleanupVadAndAudio();
     setIsRecording(false);
     try {
       recognitionRef.current?.stop();
@@ -153,16 +208,89 @@ export function VoiceCopilotPanel({
       recorder.stop();
     } else {
       const wsText = webSpeechTextRef.current.trim();
+      setLiveTranscript('');
       if (wsText) {
         await onSendUtterance(wsText, 'mic-webspeech');
       }
     }
-  }, [onSendUtterance]);
+  }, [cleanupVadAndAudio, onSendUtterance]);
+
+  const startVadMonitoring = useCallback(
+    (stream: MediaStream | null) => {
+      cleanupVadAndAudio();
+      vadRef.current.reset();
+      lastSeenTranscriptRef.current = webSpeechTextRef.current;
+      setVadState('listening');
+      setAutoSendCountdownSec(3.0);
+
+      let freqBins: Uint8Array<ArrayBuffer> | null = null;
+      if (stream && typeof window !== 'undefined') {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          try {
+            const ctx = new AudioCtx();
+            const source = ctx.createMediaStreamSource(stream);
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 1024;
+            analyser.smoothingTimeConstant = 0.25;
+            source.connect(analyser);
+            audioCtxRef.current = ctx;
+            analyserRef.current = analyser;
+            freqBins = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+          } catch {
+            // Fall back to transcript-driven VAD if AudioContext fails
+          }
+        }
+      }
+
+      vadIntervalRef.current = setInterval(() => {
+        if (stopInitiatedRef.current) return;
+
+        let energy = 0;
+        if (analyserRef.current && audioCtxRef.current && freqBins) {
+          analyserRef.current.getByteFrequencyData(freqBins);
+          energy = computeSpeechBandEnergy(
+            freqBins,
+            audioCtxRef.current.sampleRate,
+            analyserRef.current.fftSize
+          );
+        }
+
+        const currentTranscript = webSpeechTextRef.current;
+        const hasNewTranscript =
+          currentTranscript.length > 0 && currentTranscript !== lastSeenTranscriptRef.current;
+        if (hasNewTranscript) {
+          lastSeenTranscriptRef.current = currentTranscript;
+        }
+
+        const snap = vadRef.current.update(energy, Date.now(), hasNewTranscript);
+
+        if (snap.isSpeechActive) {
+          setVadState('speaking');
+          setAutoSendCountdownSec(3.0);
+        } else if (snap.hasSpoken && autoSendEnabledRef.current) {
+          setVadState('countdown');
+          setAutoSendCountdownSec(Number((snap.remainingAutoSendMs / 1000).toFixed(1)));
+        } else {
+          setVadState('listening');
+        }
+
+        if (autoSendEnabledRef.current && snap.shouldAutoSend) {
+          void stopRecordingAndTranscribe();
+        }
+      }, 100);
+    },
+    [cleanupVadAndAudio, stopRecordingAndTranscribe]
+  );
 
   const startRecording = async () => {
     setMicError(null);
     setLiveTranscript('');
     webSpeechTextRef.current = '';
+    lastSeenTranscriptRef.current = '';
+    stopInitiatedRef.current = false;
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
@@ -201,18 +329,27 @@ export function VoiceCopilotPanel({
       }
     }
 
-    // Capture audio via MediaRecorder for Groq Whisper (/api/transcribe)
+    // Capture audio via MediaRecorder for Groq Whisper (/api/transcribe) with browser noise suppression
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         if (recognitionRef.current) {
           setIsRecording(true);
+          startVadMonitoring(null);
           return;
         }
-        setMicError('Microphone capture is not supported in this browser. Use text or demo chips below.');
+        setMicError(
+          'Microphone capture is not supported in this browser. Use text or demo chips below.'
+        );
         return;
       }
 
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       streamRef.current = stream;
       chunksRef.current = [];
 
@@ -267,9 +404,11 @@ export function VoiceCopilotPanel({
       mediaRecorderRef.current = recorder;
       recorder.start();
       setIsRecording(true);
+      startVadMonitoring(stream);
     } catch {
       if (recognitionRef.current) {
         setIsRecording(true);
+        startVadMonitoring(null);
       } else {
         setMicError(
           'Microphone permission denied or unavailable. Use the quick demo utterance chips below!'
@@ -347,7 +486,11 @@ export function VoiceCopilotPanel({
             </div>
             <p className="mt-0.5 text-xs text-blue-200">
               {isRecording
-                ? 'Listening to merchant...'
+                ? vadState === 'speaking'
+                  ? 'Speaker detected • Listening...'
+                  : vadState === 'countdown'
+                  ? `Pause detected • Auto-sending in ${autoSendCountdownSec.toFixed(1)}s...`
+                  : 'Listening (filtering ambient noise)...'
                 : isTranscribing
                 ? 'Transcribing Indic speech...'
                 : isThinking
@@ -416,8 +559,11 @@ export function VoiceCopilotPanel({
         </div>
       </div>
 
-      {/* Conversation Feed */}
-      <div className="max-h-[340px] min-h-[220px] flex-1 space-y-3 overflow-y-auto bg-[#F8FAFC] p-4">
+      {/* Conversation Feed (Internal Scroll Only) */}
+      <div
+        ref={feedContainerRef}
+        className="max-h-[340px] min-h-[220px] flex-1 space-y-3 overflow-y-auto bg-[#F8FAFC] p-4"
+      >
         {turns.length === 0 && (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-5 text-center">
             <Sparkles className="mx-auto h-6 w-6 text-[#00BAF2]" />
@@ -434,6 +580,9 @@ export function VoiceCopilotPanel({
         {turns.map((turn) => (
           <div
             key={turn.id}
+            ref={(el) => {
+              turnElementRefs.current[turn.id] = el;
+            }}
             className={`flex flex-col ${
               turn.role === 'merchant' ? 'items-end' : 'items-start'
             }`}
@@ -506,7 +655,6 @@ export function VoiceCopilotPanel({
             Vyapar Sahayak is computing offer terms in {langCfg.label}...
           </div>
         )}
-        <div ref={scrollEndRef} />
       </div>
 
       {/* Mic + Quick Demo Utterance Chips + Text Input */}
@@ -524,22 +672,26 @@ export function VoiceCopilotPanel({
           </div>
         )}
 
-        {/* Primary Mic Action */}
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+        {/* Primary Mic Action + Auto-send on Pause Toggle */}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <button
             type="button"
             onClick={handleMicToggle}
             disabled={isThinking || isTranscribing}
             className={`flex flex-1 items-center justify-center gap-3 rounded-xl px-4 py-3 text-sm font-extrabold shadow-sm transition-all disabled:opacity-60 ${
               isRecording
-                ? 'bg-[#DC2626] text-white ring-4 ring-red-200 animate-pulse'
+                ? 'bg-[#DC2626] text-white ring-4 ring-red-200'
                 : 'bg-[#00BAF2] text-[#002970] hover:bg-[#00a6d9]'
             }`}
           >
             {isRecording ? (
               <>
                 <MicOff className="h-5 w-5" />
-                <span>Tap to Stop &amp; Send Voice ({langCfg.nativeLabel})</span>
+                <span>
+                  {vadState === 'countdown' && autoSendEnabled
+                    ? `Tap to Send Now (Auto in ${autoSendCountdownSec.toFixed(1)}s)`
+                    : `Tap to Stop & Send Voice (${langCfg.nativeLabel})`}
+                </span>
               </>
             ) : isTranscribing ? (
               <>
@@ -552,6 +704,24 @@ export function VoiceCopilotPanel({
                 <span>Tap to Speak ({langCfg.nativeLabel})</span>
               </>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAutoSendEnabled((v) => !v)}
+            title="Automatically send voice command 3 seconds after speaker stops (ignores steady background noise)"
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-3 text-xs font-bold transition sm:py-3 ${
+              autoSendEnabled
+                ? 'border-emerald-200 bg-emerald-50 text-[#059669]'
+                : 'border-slate-200 bg-slate-50 text-slate-500'
+            }`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                autoSendEnabled ? 'bg-[#059669]' : 'bg-slate-400'
+              }`}
+            />
+            <span>Auto-send 3s</span>
           </button>
         </div>
 
@@ -598,4 +768,3 @@ export function VoiceCopilotPanel({
     </div>
   );
 }
-
