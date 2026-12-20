@@ -12,6 +12,10 @@ export const metadata: Metadata = {
   title: 'Paytm for Business | Soundbox-to-Credit AI Copilot',
   description:
     'Voice-first Indic AI underwriting and working-capital copilot powered by 90-day Paytm Soundbox cash-flow telemetry.',
+  icons: {
+    icon: '/favicon.png',
+    apple: '/favicon.png',
+  },
 };
 
 export default function RootLayout({

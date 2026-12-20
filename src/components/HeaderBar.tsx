@@ -1,7 +1,8 @@
 'use client';
 
 import React from 'react';
-import { Eye, Globe, Radio, Store } from 'lucide-react';
+import Link from 'next/link';
+import { Eye, Globe, Store } from 'lucide-react';
 import { MERCHANTS } from '@/data/merchants';
 import { formatCompactINR } from '@/lib/format';
 import { LANGUAGES } from '@/lib/languages';
@@ -33,9 +34,17 @@ export function HeaderBar({
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
         {/* Brand Lockup */}
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#00BAF2]/20 ring-1 ring-[#00BAF2]/50">
-            <Radio className="h-5 w-5 text-[#00BAF2]" />
-          </div>
+          <Link
+            href="/"
+            className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-white/95 p-1 ring-1 ring-[#00BAF2]/50 transition hover:scale-105 hover:ring-[#00BAF2]"
+            title="Go to Home"
+          >
+            <img
+              src="/logo.png"
+              alt="Paytm for Business Logo"
+              className="h-full w-full object-contain"
+            />
+          </Link>
           <div>
             <div className="flex items-center gap-2">
               <span className="text-base font-extrabold tracking-tight text-white sm:text-lg">
