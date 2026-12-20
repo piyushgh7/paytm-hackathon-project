@@ -13,7 +13,7 @@ Over 63 million Indian MSMEs process daily customer payments via UPI, yet tradit
 
 1. **Alternative Cash-Flow Underwriting (`/api/underwrite`)** — Replaces bureau-only rejection with a **0–900 Paytm Cash-Flow Trust Score** derived from 90-day Soundbox UPI volume, settlement consistency, repeat-buyer stickiness, Soundbox uptime, refund ratio, and weekly trend velocity.
 2. **Proactive Crunch-Window Detection** — Surfaces an interactive **90-day Recharts cash-flow graph** with 7-day moving averages and an AI-highlighted **Cash Crunch Window** (e.g., pre-festival wholesale restocking dip or CapEx timing).
-3. **Voice-First Indic Negotiation Copilot (`/api/voice-agent` + `/api/transcribe`)** — Speaks and listens in **Hinglish, Hindi (`हिन्दी`), Kannada (`ಕನ್ನಡ`), Tamil (`தமிழ்`), and English**, negotiating loan amount and daily Soundbox EDI deduction % within strict risk guardrails. Includes **Paytm Soundbox Audio Out** (`speechSynthesis` + animated waveform), microphone capture (Groq Whisper `whisper-large-v3-turbo` + Web Speech API fallback), and 4 localized one-click demo chips per merchant.
+3. **Voice-First Indic Negotiation Copilot (`/api/voice-agent` + `/api/transcribe` + `src/lib/vad.ts`)** — Speaks and listens in **Hinglish, Hindi (`हिन्दी`), Kannada (`ಕನ್ನಡ`), Tamil (`தமிழ்`), and English**, negotiating loan amount and daily Soundbox EDI deduction % within strict risk guardrails. Features **Noise-Adaptive Auto-Send (2s speaker pause)** that isolates the `300–3400 Hz` voice band and ignores steady background noise, manual **Tap to Stop & Send**, **Paytm Soundbox Audio Out** (`speechSynthesis` + animated waveform), microphone capture (Groq Whisper `whisper-large-v3-turbo` + Web Speech API fallback), internal chat-feed scrolling so replies stay in view, and 4 localized one-click demo chips per merchant.
 4. **Localized RBI Key Fact Statement (`/api/kfs`)** — Dynamically generates a compliant **RBI Digital Lending KFS** in the merchant's chosen language with exact APR, processing fee + 18% GST, net disbursed amount, daily deduction estimate, 3-day cooling-off period, RE/LSP disclosure, and DPDP Act 2023 consent artifact reference.
 5. **Judge X-Ray Mode** — Real-time developer & compliance inspector revealing raw AI JSON payloads, the **DPDP Act 2023 Consent Ledger**, and the **OCEN-ready LSP-to-NBFC payload**.
 
@@ -56,7 +56,8 @@ flowchart LR
   - **Google Gemini** (`@google/genai` — auto-fallback across `gemini-2.5-flash`, `gemini-3.5-flash-lite`, `gemini-2.5-flash-lite`, prioritized when `GEMINI_API_KEY` is set)
   - **Groq** (`groq-sdk` — `llama-3.3-70b-versatile` for reasoning + `whisper-large-v3-turbo` for `/api/transcribe` when a `gsk_...` `GROQ_API_KEY` is set)
   - **xAI Grok** (`grok-3-mini` when `XAI_API_KEY` or an `xai-...` key is set)
-- **Voice In/Out:** Browser `MediaRecorder` → `/api/transcribe` with parallel Web Speech API (`SpeechRecognition`) fallback + `speechSynthesis` configured for `hi-IN`, `kn-IN`, `ta-IN`, `en-IN`.
+- **Voice In/Out & Noise-Adaptive VAD:** Browser `MediaRecorder` (`echoCancellation`, `noiseSuppression`, `autoGainControl`) + custom `NoiseAdaptiveVad` (`src/lib/vad.ts`) analyzing `300–3400 Hz` speech-band FFT energy to ignore steady background noise and auto-send after a **2s speaker pause** → `/api/transcribe` with parallel Web Speech API (`SpeechRecognition`) fallback + `speechSynthesis` configured for `hi-IN`, `kn-IN`, `ta-IN`, `en-IN`.
+- **Brand & Navigation:** Custom `logo.png` + `Paytm for Business` header link to `/`, `favicon.jpg`, and viewport-safe internal chat scrolling.
 - **Indian Currency Formatting:** `Intl.NumberFormat('en-IN')` across all UI, charts, and KFS breakdowns.
 
 ---
