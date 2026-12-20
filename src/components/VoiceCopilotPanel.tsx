@@ -56,8 +56,6 @@ interface SpeechRecognitionLike {
   stop: () => void;
 }
 
-type VadUiState = 'idle' | 'listening' | 'speaking' | 'countdown';
-
 export function VoiceCopilotPanel({
   merchant,
   language,
@@ -74,9 +72,6 @@ export function VoiceCopilotPanel({
   const [micError, setMicError] = useState<string | null>(null);
   const [ttsEnabled, setTtsEnabled] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [autoSendEnabled, setAutoSendEnabled] = useState(true);
-  const [vadState, setVadState] = useState<VadUiState>('idle');
-  const [autoSendCountdownSec, setAutoSendCountdownSec] = useState<number>(3.0);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
@@ -89,16 +84,11 @@ export function VoiceCopilotPanel({
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const vadIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const vadRef = useRef<NoiseAdaptiveVad>(new NoiseAdaptiveVad({ silenceTimeoutMs: 3000 }));
-  const autoSendEnabledRef = useRef<boolean>(autoSendEnabled);
+  const vadRef = useRef<NoiseAdaptiveVad>(new NoiseAdaptiveVad({ silenceTimeoutMs: 2000 }));
 
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
   const turnElementRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const lastSpokenIdRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    autoSendEnabledRef.current = autoSendEnabled;
-  }, [autoSendEnabled]);
 
   const langCfg = getLanguageConfig(language);
   const chips = merchant.voiceChips[language] || merchant.voiceChips.hinglish;
@@ -133,8 +123,6 @@ export function VoiceCopilotPanel({
       void audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
     }
-    setVadState('idle');
-    setAutoSendCountdownSec(3.0);
   }, []);
 
   const speakText = useCallback(
@@ -220,8 +208,6 @@ export function VoiceCopilotPanel({
       cleanupVadAndAudio();
       vadRef.current.reset();
       lastSeenTranscriptRef.current = webSpeechTextRef.current;
-      setVadState('listening');
-      setAutoSendCountdownSec(3.0);
 
       let freqBins: Uint8Array<ArrayBuffer> | null = null;
       if (stream && typeof window !== 'undefined') {
@@ -267,17 +253,7 @@ export function VoiceCopilotPanel({
 
         const snap = vadRef.current.update(energy, Date.now(), hasNewTranscript);
 
-        if (snap.isSpeechActive) {
-          setVadState('speaking');
-          setAutoSendCountdownSec(3.0);
-        } else if (snap.hasSpoken && autoSendEnabledRef.current) {
-          setVadState('countdown');
-          setAutoSendCountdownSec(Number((snap.remainingAutoSendMs / 1000).toFixed(1)));
-        } else {
-          setVadState('listening');
-        }
-
-        if (autoSendEnabledRef.current && snap.shouldAutoSend) {
+        if (snap.shouldAutoSend) {
           void stopRecordingAndTranscribe();
         }
       }, 100);
@@ -486,11 +462,7 @@ export function VoiceCopilotPanel({
             </div>
             <p className="mt-0.5 text-xs text-blue-200">
               {isRecording
-                ? vadState === 'speaking'
-                  ? 'Speaker detected • Listening...'
-                  : vadState === 'countdown'
-                  ? `Pause detected • Auto-sending in ${autoSendCountdownSec.toFixed(1)}s...`
-                  : 'Listening (filtering ambient noise)...'
+                ? 'Listening to merchant...'
                 : isTranscribing
                 ? 'Transcribing Indic speech...'
                 : isThinking
@@ -672,26 +644,22 @@ export function VoiceCopilotPanel({
           </div>
         )}
 
-        {/* Primary Mic Action + Auto-send on Pause Toggle */}
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        {/* Primary Mic Action */}
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
           <button
             type="button"
             onClick={handleMicToggle}
             disabled={isThinking || isTranscribing}
             className={`flex flex-1 items-center justify-center gap-3 rounded-xl px-4 py-3 text-sm font-extrabold shadow-sm transition-all disabled:opacity-60 ${
               isRecording
-                ? 'bg-[#DC2626] text-white ring-4 ring-red-200'
+                ? 'bg-[#DC2626] text-white ring-4 ring-red-200 animate-pulse'
                 : 'bg-[#00BAF2] text-[#002970] hover:bg-[#00a6d9]'
             }`}
           >
             {isRecording ? (
               <>
                 <MicOff className="h-5 w-5" />
-                <span>
-                  {vadState === 'countdown' && autoSendEnabled
-                    ? `Tap to Send Now (Auto in ${autoSendCountdownSec.toFixed(1)}s)`
-                    : `Tap to Stop & Send Voice (${langCfg.nativeLabel})`}
-                </span>
+                <span>Tap to Stop &amp; Send Voice ({langCfg.nativeLabel})</span>
               </>
             ) : isTranscribing ? (
               <>
@@ -704,24 +672,6 @@ export function VoiceCopilotPanel({
                 <span>Tap to Speak ({langCfg.nativeLabel})</span>
               </>
             )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setAutoSendEnabled((v) => !v)}
-            title="Automatically send voice command 3 seconds after speaker stops (ignores steady background noise)"
-            className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-3 text-xs font-bold transition sm:py-3 ${
-              autoSendEnabled
-                ? 'border-emerald-200 bg-emerald-50 text-[#059669]'
-                : 'border-slate-200 bg-slate-50 text-slate-500'
-            }`}
-          >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                autoSendEnabled ? 'bg-[#059669]' : 'bg-slate-400'
-              }`}
-            />
-            <span>Auto-send 3s</span>
           </button>
         </div>
 

@@ -1,5 +1,5 @@
 export interface VadOptions {
-  /** Silence duration in ms after speaker stops before auto-send triggers (default: 3000ms) */
+  /** Silence duration in ms after speaker stops before auto-send triggers (default: 2000ms) */
   silenceTimeoutMs?: number;
   /** Initial ambient noise calibration period in ms (default: 400ms) */
   calibrationMs?: number;
@@ -77,7 +77,7 @@ export class NoiseAdaptiveVad {
   private triggered = false;
 
   constructor(options: VadOptions = {}) {
-    this.silenceTimeoutMs = options.silenceTimeoutMs ?? 3000;
+    this.silenceTimeoutMs = options.silenceTimeoutMs ?? 2000;
     this.calibrationMs = options.calibrationMs ?? 400;
     this.minSpeechEnergy = options.minSpeechEnergy ?? 22;
     this.minSpeechDelta = options.minSpeechDelta ?? 13;
